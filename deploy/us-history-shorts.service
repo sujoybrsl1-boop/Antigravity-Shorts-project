@@ -1,0 +1,13 @@
+[Unit]
+Description=US History & Mysteries YouTube Shorts Daily Automation
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/Antigravity-Shorts-project
+Environment=PYTHONPATH=/opt/Antigravity-Shorts-project/src:/opt/Antigravity-Shorts-project
+EnvironmentFile=/opt/Antigravity-Shorts-project/.env
+ExecStart=/opt/Antigravity-Shorts-project/.venv/bin/python -m shorts_automation.pipeline run --daily --enforce-window
+StandardOutput=append:/opt/Antigravity-Shorts-project/logs/systemd.log
+StandardError=append:/opt/Antigravity-Shorts-project/logs/systemd.log

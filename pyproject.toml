@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "us-history-shorts-automation"
+version = "1.0.0"
+description = "Automated US History & Mysteries YouTube Shorts pipeline with DST scheduling, safety gates, and review dashboard"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "edge-tts>=7.0.0",
+    "tzdata>=2024.1",
+    "requests>=2.31.0",
+    "requests-oauthlib>=2.0.0",
+    "python-dotenv>=1.0.1",
+]
+
+[project.optional-dependencies]
+google-sdk = [
+    "google-api-python-client>=2.140.0",
+    "google-auth-oauthlib>=1.2.1",
+    "google-auth-httplib2>=0.2.0",
+]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -1,0 +1,7 @@
+# Optional official Google client libraries (for Linux / macOS / Docker / CI runners
+# where cryptography wheels are prebuilt). The pipeline works on Termux and everywhere
+# else with requirements.txt alone via pure-Python OAuth 2.0 + Resumable Upload API.
+-r requirements.txt
+google-api-python-client>=2.140.0
+google-auth-oauthlib>=1.2.1
+google-auth-httplib2>=0.2.0

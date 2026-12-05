@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Secrets & Credentials (NEVER commit)
+.env
+.env.*
+!.env.example
+secrets/
+*client_secret*.json
+client_secrets.json
+token.json
+*oauth*.json
+!config/client_secrets.example.json
+
+# Runtime State, Media Outputs, and Logs
+data/*.db
+data/*.sqlite*
+data/*.json
+output/
+logs/*.log*
+tmp/
+*.mp4
+*.wav
+*.mp3
+*.ass
+*.srt
+!assets/**

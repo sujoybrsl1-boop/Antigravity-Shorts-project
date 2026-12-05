@@ -1,0 +1,7 @@
+# Option 1 (Vixie / cronie supporting CRON_TZ — handles EST/EDT automatically):
+CRON_TZ=America/New_York
+0 21 * * * /path/to/Antigravity-Shorts-project/scripts/run_daily.sh >> /path/to/Antigravity-Shorts-project/logs/cron.log 2>&1
+
+# Option 2 (Standard UTC-only cron with built-in America/New_York DST guard):
+# Fires at 01:00 UTC (9 PM EDT) and 02:00 UTC (9 PM EST); --enforce-window skips the non-9PM run.
+# 0 1,2 * * * /path/to/Antigravity-Shorts-project/scripts/run_daily.sh --enforce-window >> /path/to/Antigravity-Shorts-project/logs/cron.log 2>&1

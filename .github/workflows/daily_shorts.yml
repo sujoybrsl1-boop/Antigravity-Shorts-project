@@ -1,0 +1,85 @@
+name: Daily US History & Mysteries Short
+
+on:
+  schedule:
+    # Fires at 01:00 UTC (9:00 PM EDT) and 02:00 UTC (9:00 PM EST).
+    # The script checks America/New_York wall-clock time so only 9:00 PM ET executes.
+    - cron: "0 1 * * *"
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Optional specific US history mystery topic"
+        required: false
+        default: ""
+      dry_run_upload:
+        description: "Simulate YouTube upload without calling API"
+        type: boolean
+        default: false
+
+jobs:
+  produce-and-schedule:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install FFmpeg and DejaVu fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Restore deduplication SQLite database cache
+        uses: actions/cache@v4
+        with:
+          path: data/shorts_automation.db
+          key: shorts-db-${{ github.run_id }}
+          restore-keys: |
+            shorts-db-
+
+      - name: Run daily US History Short pipeline
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src:${{ github.workspace }}
+          AUTO_PUBLISH_ENABLED: ${{ vars.AUTO_PUBLISH_ENABLED || 'false' }}
+          REQUIRE_FIRST_VIDEO_APPROVAL: ${{ vars.REQUIRE_FIRST_VIDEO_APPROVAL || 'true' }}
+          FIRST_VIDEO_APPROVED: ${{ vars.FIRST_VIDEO_APPROVED || 'false' }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            WINDOW_FLAG="--enforce-window"
+          else
+            WINDOW_FLAG=""
+          fi
+          TOPIC_ARGS=()
+          if [ -n "${{ inputs.topic }}" ]; then
+            TOPIC_ARGS=(--topic "${{ inputs.topic }}")
+          fi
+          DRY_FLAG=""
+          if [ "${{ inputs.dry_run_upload }}" = "true" ]; then
+            DRY_FLAG="--dry-run-upload"
+          fi
+          python -m shorts_automation.pipeline run --daily $WINDOW_FLAG $DRY_FLAG "${TOPIC_ARGS[@]}"
+
+      - name: Upload rendered Short & logs as workflow artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-short-${{ github.run_id }}
+          path: |
+            output/
+            logs/
+          retention-days: 14

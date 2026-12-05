@@ -1,0 +1,18 @@
+services:
+  dashboard:
+    build: .
+    container_name: us-history-shorts-dashboard
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - DASHBOARD_HOST=0.0.0.0
+      - DASHBOARD_PORT=8787
+    ports:
+      - "8787:8787"
+    volumes:
+      - ./data:/app/data
+      - ./output:/app/output
+      - ./logs:/app/logs
+      - ./secrets:/app/secrets:ro
+      - ./assets:/app/assets:ro
