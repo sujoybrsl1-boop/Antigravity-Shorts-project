@@ -59,3 +59,25 @@ def test_is_publish_window_now_distinguishes_est_vs_edt():
     # 02:00 UTC in December is 21:00 EST (in window); 01:00 UTC in December is 20:00 EST (out of window)
     assert is_publish_window_now(datetime(2026, 12, 15, 2, 5, tzinfo=timezone.utc)) is True
     assert is_publish_window_now(datetime(2026, 12, 15, 1, 5, tzinfo=timezone.utc)) is False
+
+
+def test_2320_utc_cron_schedules_9pm_et_for_edt_and_est():
+    # Summer EDT (UTC-4): 23:24 UTC = 19:24 EDT -> 21:00 EDT same day (01:00Z next UTC day)
+    edt_run = next_publish_slot(reference_utc=datetime(2026, 7, 15, 23, 24, tzinfo=timezone.utc))
+    assert edt_run.local_date_str == "2026-07-15"
+    assert edt_run.is_dst is True
+    assert edt_run.tz_abbr == "EDT"
+    assert edt_run.publish_at_iso == "2026-07-16T01:00:00Z"
+
+    # Winter EST (UTC-5): 23:24 UTC = 18:24 EST -> 21:00 EST same day (02:00Z next UTC day)
+    est_run = next_publish_slot(reference_utc=datetime(2026, 12, 15, 23, 24, tzinfo=timezone.utc))
+    assert est_run.local_date_str == "2026-12-15"
+    assert est_run.is_dst is False
+    assert est_run.tz_abbr == "EST"
+    assert est_run.publish_at_iso == "2026-12-16T02:00:00Z"
+
+    # DST transition days at 23:24 UTC
+    spring_day = next_publish_slot(reference_utc=datetime(2026, 3, 8, 23, 24, tzinfo=timezone.utc))
+    assert spring_day.publish_at_iso == "2026-03-09T01:00:00Z"
+    fall_day = next_publish_slot(reference_utc=datetime(2026, 11, 1, 23, 24, tzinfo=timezone.utc))
+    assert fall_day.publish_at_iso == "2026-11-02T02:00:00Z"

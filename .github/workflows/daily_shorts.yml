@@ -2,16 +2,22 @@ name: Daily US History & Mysteries Short
 
 on:
   schedule:
-    # Fires at 01:00 UTC (9:00 PM EDT) and 02:00 UTC (9:00 PM EST).
-    # The script checks America/New_York wall-clock time so only 9:00 PM ET executes.
-    - cron: "0 1 * * *"
-    - cron: "0 2 * * *"
+    # Runs once daily at 23:20 UTC (7:20 PM EDT in summer / 6:20 PM EST in winter),
+    # giving YouTube 1.5–2.5 hours to process HD before the 9:00 PM America/New_York publishAt slot.
+    - cron: "20 23 * * *"
   workflow_dispatch:
     inputs:
       topic:
         description: "Optional specific US history mystery topic"
         required: false
         default: ""
+      upload_mode:
+        description: "review_only (render artifact only) | private_test (private upload, never public)"
+        type: choice
+        default: "review_only"
+        options:
+          - review_only
+          - private_test
       dry_run_upload:
         description: "Simulate YouTube upload without calling API"
         type: boolean
@@ -47,7 +53,7 @@ jobs:
           restore-keys: |
             shorts-db-
 
-      - name: Run daily US History Short pipeline
+      - name: Run US History Short pipeline
         env:
           PYTHONPATH: ${{ github.workspace }}/src:${{ github.workspace }}
           AUTO_PUBLISH_ENABLED: ${{ vars.AUTO_PUBLISH_ENABLED || 'false' }}
@@ -59,11 +65,6 @@ jobs:
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            WINDOW_FLAG="--enforce-window"
-          else
-            WINDOW_FLAG=""
-          fi
           TOPIC_ARGS=()
           if [ -n "${{ inputs.topic }}" ]; then
             TOPIC_ARGS=(--topic "${{ inputs.topic }}")
@@ -72,7 +73,13 @@ jobs:
           if [ "${{ inputs.dry_run_upload }}" = "true" ]; then
             DRY_FLAG="--dry-run-upload"
           fi
-          python -m shorts_automation.pipeline run --daily $WINDOW_FLAG $DRY_FLAG "${TOPIC_ARGS[@]}"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            python -m shorts_automation.pipeline run --daily $DRY_FLAG "${TOPIC_ARGS[@]}"
+          elif [ "${{ inputs.upload_mode }}" = "private_test" ]; then
+            python -m shorts_automation.pipeline run --upload-mode private_test $DRY_FLAG "${TOPIC_ARGS[@]}"
+          else
+            python -m shorts_automation.pipeline run "${TOPIC_ARGS[@]}"
+          fi
 
       - name: Upload rendered Short & logs as workflow artifact
         if: always()
@@ -82,4 +89,5 @@ jobs:
           path: |
             output/
             logs/
+          if-no-files-found: ignore
           retention-days: 14

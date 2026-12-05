@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import secrets
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -28,6 +29,7 @@ YOUTUBE_RESUMABLE_UPLOAD_URL = (
     "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
 )
 YOUTUBE_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search"
+YOUTUBE_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
 
 
 class SafetyGateError(RuntimeError):
@@ -64,7 +66,11 @@ class YouTubeUploader:
         if self.settings.youtube_token_file.exists():
             try:
                 data = json.loads(self.settings.youtube_token_file.read_text(encoding="utf-8"))
-                return bool(data.get("refresh_token") or data.get("token"))
+                return bool(
+                    str(data.get("refresh_token", "")).strip()
+                    and str(data.get("client_id", "")).strip()
+                    and str(data.get("client_secret", "")).strip()
+                )
             except Exception:
                 return False
         return False
@@ -96,8 +102,89 @@ class YouTubeUploader:
             section.get("token_uri", GOOGLE_TOKEN_URI),
         )
 
-    def run_interactive_oauth(self, open_browser: bool = False, port: int = 8765) -> Path:
-        """Run OAuth 2.0 Installed App flow and persist token JSON securely outside git."""
+    @staticmethod
+    def _extract_oauth_code(pasted_or_code: str, expected_state: str) -> str:
+        text = pasted_or_code.strip()
+        if not text:
+            raise OAuthConfigError("No authorization URL or code provided.")
+        if text.startswith("http://") or text.startswith("https://"):
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(text).query)
+            if "error" in qs:
+                raise OAuthConfigError(f"OAuth authorization error: {qs['error'][0]}")
+            returned_state = (qs.get("state") or [""])[0].strip()
+            if not returned_state or returned_state != expected_state:
+                raise OAuthConfigError("OAuth state missing or mismatched; aborting.")
+            code = (qs.get("code") or [""])[0].strip()
+            if not code:
+                raise OAuthConfigError("Redirected URL did not contain an authorization 'code' parameter.")
+            return code
+        return text
+
+    @staticmethod
+    def _listen_for_oauth_callback(port: int, expected_state: str, timeout_seconds: int = 180) -> str:
+        """Listen on loopback /callback while ignoring unrelated browser hits such as /favicon.ico."""
+        received: dict[str, str] = {}
+
+        class _CallbackHandler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                parsed = urllib.parse.urlparse(self.path)
+                if parsed.path != "/callback":
+                    self.send_response(204)
+                    self.end_headers()
+                    return
+
+                qs = urllib.parse.parse_qs(parsed.query)
+                if "error" in qs:
+                    received["error"] = str(qs["error"][0])
+                    self.send_response(400)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(b"<h2>OAuth authorization denied or failed.</h2>")
+                    return
+
+                if "code" in qs:
+                    received["code"] = qs["code"][0]
+                    received["state"] = qs.get("state", [""])[0]
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(
+                        b"<h2>YouTube OAuth authorized!</h2><p>You may return to the terminal.</p>"
+                    )
+                    return
+
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b"Missing authorization code.")
+
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+        server = HTTPServer(("127.0.0.1", port), _CallbackHandler)
+        server.timeout = 1.0
+        deadline = time.monotonic() + timeout_seconds
+        try:
+            while time.monotonic() < deadline and not received:
+                server.handle_request()
+        finally:
+            server.server_close()
+
+        if "error" in received:
+            raise OAuthConfigError(f"OAuth authorization error: {received['error']}")
+        code = received.get("code", "").strip()
+        if not code:
+            raise OAuthConfigError(
+                "Did not receive authorization code before timeout. "
+                "On Android, re-run with `--manual` to paste the redirected URL from Chrome."
+            )
+        if received.get("state") != expected_state:
+            raise OAuthConfigError("OAuth state missing or mismatched; aborting.")
+        return code
+
+    def run_interactive_oauth(
+        self, open_browser: bool = False, port: int = 8765, manual: bool = False
+    ) -> Path:
+        """Run OAuth 2.0 Installed App flow (localhost callback or Android manual URL paste)."""
         client_id, client_secret, auth_uri, token_uri = self._load_client_credentials()
         redirect_uri = f"http://127.0.0.1:{port}/callback"
         state = secrets.token_urlsafe(24)
@@ -113,47 +200,23 @@ class YouTubeUploader:
         }
         consent_url = f"{auth_uri}?{urllib.parse.urlencode(params)}"
 
-        received: dict[str, str] = {}
-
-        class _CallbackHandler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                parsed = urllib.parse.urlparse(self.path)
-                qs = urllib.parse.parse_qs(parsed.query)
-                if "code" in qs:
-                    received["code"] = qs["code"][0]
-                    received["state"] = qs.get("state", [""])[0]
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/html; charset=utf-8")
-                    self.end_headers()
-                    self.wfile.write(
-                        b"<h2>YouTube OAuth authorized!</h2><p>You may return to the terminal.</p>"
-                    )
-                else:
-                    self.send_response(400)
-                    self.end_headers()
-                    self.wfile.write(b"Missing authorization code.")
-
-            def log_message(self, format: str, *args: Any) -> None:
-                return
-
         print("\nOpen this URL in your browser to authorize YouTube upload access:\n")
         print(consent_url)
-        print(f"\nListening for callback on {redirect_uri} ...")
 
         if open_browser:
             import webbrowser
             webbrowser.open(consent_url)
 
-        server = HTTPServer(("127.0.0.1", port), _CallbackHandler)
-        server.timeout = 180
-        server.handle_request()
-        server.server_close()
-
-        code = received.get("code")
-        if not code:
-            raise OAuthConfigError("Did not receive authorization code before timeout.")
-        if received.get("state") != state:
-            raise OAuthConfigError("OAuth state mismatch; aborting.")
+        if manual:
+            print(
+                "\nAfter approving access in your browser, even if the page says 'site can't be reached',\n"
+                "copy the full URL from the browser address bar (starting with http://127.0.0.1) and paste it here:"
+            )
+            pasted = input("> ")
+            code = self._extract_oauth_code(pasted, state)
+        else:
+            print(f"\nListening for callback on {redirect_uri} ...")
+            code = self._listen_for_oauth_callback(port=port, expected_state=state)
 
         token_resp = requests.post(
             token_uri,
@@ -169,9 +232,16 @@ class YouTubeUploader:
         token_resp.raise_for_status()
         tok_data = token_resp.json()
 
+        refresh_token = str(tok_data.get("refresh_token", "")).strip()
+        if not refresh_token:
+            raise OAuthConfigError(
+                "Google did not return a refresh_token. Revoke prior app access at "
+                "https://myaccount.google.com/permissions and re-run OAuth authorization."
+            )
+
         token_payload = {
             "token": tok_data["access_token"],
-            "refresh_token": tok_data.get("refresh_token", ""),
+            "refresh_token": refresh_token,
             "token_uri": token_uri,
             "client_id": client_id,
             "client_secret": client_secret,
@@ -210,8 +280,6 @@ class YouTubeUploader:
         token_uri = data.get("token_uri", GOOGLE_TOKEN_URI)
 
         if not refresh_token or not client_id or not client_secret:
-            if data.get("token"):
-                return str(data["token"])
             raise OAuthConfigError("Stored OAuth token lacks refresh_token/client credentials.")
 
         access_token = self._refresh_access_token(client_id, client_secret, refresh_token, token_uri)
@@ -274,7 +342,7 @@ class YouTubeUploader:
                     f"Video '{video_record['id']}' has not been approved for publishing yet."
                 )
             if mode == "scheduled":
-                if not auto_ok and self.settings.target_privacy_status == "public":
+                if not auto_ok:
                     raise SafetyGateError(gate_reason)
                 if slot is None:
                     slot = next_publish_slot(
@@ -442,6 +510,7 @@ class YouTubeUploader:
             scheduled_for_utc=publish_at,
             scheduled_for_ny=slot.local_dt.isoformat() if slot else None,
             scheduled_local_date=slot.local_date_str if slot else None,
+            clear_schedule=(mode != "scheduled"),
         )
         logger.info("Uploaded %s -> %s (privacy=%s, publishAt=%s)", video_id, yt_url, privacy, publish_at)
         return {
@@ -453,3 +522,71 @@ class YouTubeUploader:
             "publish_at_utc": publish_at,
             "scheduled_for_ny": slot.local_dt.isoformat() if slot else None,
         }
+
+    def verify_video_status(
+        self, youtube_video_id: str, local_video_id: str | None = None
+    ) -> dict[str, Any]:
+        """Query YouTube Data API v3 to verify processing state, privacyStatus, and publishAt."""
+        access_token = self.get_access_token()
+        try:
+            resp = requests.get(
+                YOUTUBE_VIDEOS_URL,
+                headers={"Authorization": f"Bearer {access_token}"},
+                params={"part": "status,snippet,processingDetails", "id": youtube_video_id},
+                timeout=20.0,
+            )
+            resp.raise_for_status()
+        except Exception as exc:
+            self.db.log_event(local_video_id, "youtube_verify", "error", f"id={youtube_video_id} err={exc}")
+            raise
+
+        items = resp.json().get("items") or []
+        if not items:
+            msg = f"YouTube video not found: {youtube_video_id}"
+            self.db.log_event(local_video_id, "youtube_verify", "error", msg)
+            raise RuntimeError(msg)
+
+        item = items[0]
+        snippet = item.get("snippet", {})
+        status = item.get("status", {})
+        processing = item.get("processingDetails", {})
+
+        upload_status = str(status.get("uploadStatus", ""))
+        processing_status = str(processing.get("processingStatus", ""))
+        failure_reason = str(status.get("failureReason", ""))
+        rejection_reason = str(status.get("rejectionReason", ""))
+        processing_failure_reason = str(processing.get("processingFailureReason", ""))
+
+        failed = (
+            upload_status.lower() in {"failed", "rejected", "deleted"}
+            or processing_status.lower() in {"failed", "terminated"}
+            or bool(failure_reason or rejection_reason or processing_failure_reason)
+        )
+        healthy = not failed
+
+        report = {
+            "healthy": healthy,
+            "youtube_video_id": str(item.get("id", youtube_video_id)),
+            "youtube_url": f"https://www.youtube.com/shorts/{item.get('id', youtube_video_id)}",
+            "title": snippet.get("title", ""),
+            "privacy_status": status.get("privacyStatus", ""),
+            "upload_status": upload_status,
+            "publish_at_utc": status.get("publishAt"),
+            "made_for_kids": status.get("selfDeclaredMadeForKids"),
+            "processing_status": processing_status,
+            "failure_reason": failure_reason,
+            "rejection_reason": rejection_reason,
+            "processing_failure_reason": processing_failure_reason,
+        }
+        log_status = "ok" if healthy else "error"
+        self.db.log_event(
+            local_video_id,
+            "youtube_verify",
+            log_status,
+            (
+                f"id={report['youtube_video_id']} healthy={healthy} privacy={report['privacy_status']} "
+                f"upload={upload_status} processing={processing_status} "
+                f"failure={failure_reason or processing_failure_reason or rejection_reason or 'none'}"
+            ),
+        )
+        return report

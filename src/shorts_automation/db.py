@@ -198,6 +198,8 @@ class AutomationDB:
                 SELECT scheduled_local_date FROM videos
                 WHERE scheduled_local_date IS NOT NULL
                   AND scheduled_local_date != ''
+                  AND scheduled_for_utc IS NOT NULL
+                  AND scheduled_for_utc != ''
                   AND status IN ('scheduled', 'uploaded')
                 """
             ).fetchall()
@@ -314,36 +316,62 @@ class AutomationDB:
         scheduled_for_utc: str | None = None,
         scheduled_for_ny: str | None = None,
         scheduled_local_date: str | None = None,
+        clear_schedule: bool = False,
     ) -> None:
         now = _utc_now()
         status = "scheduled" if (scheduled_for_utc and privacy_status == "private") else "uploaded"
         with self._connect() as conn:
-            conn.execute(
-                """
-                UPDATE videos
-                SET status = ?,
-                    youtube_video_id = ?,
-                    youtube_url = ?,
-                    privacy_status = ?,
-                    scheduled_for_utc = COALESCE(?, scheduled_for_utc),
-                    scheduled_for_ny = COALESCE(?, scheduled_for_ny),
-                    scheduled_local_date = COALESCE(?, scheduled_local_date),
-                    error_message = '',
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (
-                    status,
-                    youtube_video_id,
-                    youtube_url,
-                    privacy_status,
-                    scheduled_for_utc,
-                    scheduled_for_ny,
-                    scheduled_local_date,
-                    now,
-                    video_id,
-                ),
-            )
+            if clear_schedule:
+                conn.execute(
+                    """
+                    UPDATE videos
+                    SET status = ?,
+                        youtube_video_id = ?,
+                        youtube_url = ?,
+                        privacy_status = ?,
+                        scheduled_for_utc = NULL,
+                        scheduled_for_ny = NULL,
+                        scheduled_local_date = NULL,
+                        error_message = '',
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        status,
+                        youtube_video_id,
+                        youtube_url,
+                        privacy_status,
+                        now,
+                        video_id,
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE videos
+                    SET status = ?,
+                        youtube_video_id = ?,
+                        youtube_url = ?,
+                        privacy_status = ?,
+                        scheduled_for_utc = COALESCE(?, scheduled_for_utc),
+                        scheduled_for_ny = COALESCE(?, scheduled_for_ny),
+                        scheduled_local_date = COALESCE(?, scheduled_local_date),
+                        error_message = '',
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        status,
+                        youtube_video_id,
+                        youtube_url,
+                        privacy_status,
+                        scheduled_for_utc,
+                        scheduled_for_ny,
+                        scheduled_local_date,
+                        now,
+                        video_id,
+                    ),
+                )
         self.log_event(
             video_id,
             "youtube_upload",

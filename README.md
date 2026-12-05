@@ -130,8 +130,10 @@ Never hardcode secrets or commit JSON keys into Git. (`secrets/` and `.env` are 
 4. Run the interactive OAuth consent flow:
    ```bash
    PYTHONPATH=src:. python scripts/setup_oauth.py
+   # On Android / Termux if localhost callback is interrupted by backgrounding:
+   PYTHONPATH=src:. python scripts/setup_oauth.py --manual
    ```
-   Open the printed consent URL in your browser, approve access, and the refresh token will be saved securely (`chmod 600`) to `secrets/token.json`.
+   Open the printed consent URL in your browser, approve access, and the refresh token will be saved securely (`chmod 600`) to `secrets/token.json`. You can then sync credentials to GitHub Actions secrets safely (without printing values) using `PYTHONPATH=src:. python scripts/setup_oauth.py --sync-github`.
 
 ---
 
@@ -172,6 +174,9 @@ PYTHONPATH=src:. python -m shorts_automation.pipeline autopublish on   # or off
 # Upload manually (private_test | scheduled | public) with optional --dry-run
 PYTHONPATH=src:. python -m shorts_automation.pipeline upload <video_id> --mode private_test --dry-run
 
+# Verify uploaded video status, privacy, and publishAt on YouTube
+PYTHONPATH=src:. python -m shorts_automation.pipeline verify <video_id>
+
 # Launch Review Dashboard
 PYTHONPATH=src:. python -m shorts_automation.pipeline dashboard
 ```
@@ -203,7 +208,7 @@ docker compose up -d --build
 Dashboard is served at `http://localhost:8787` with `./data`, `./output`, `./logs`, and `./secrets` mounted persistently.
 
 ### 4. GitHub Actions (Cloud Scheduled Workflow)
-`.github/workflows/daily_shorts.yml` runs at both `01:00 UTC` (EDT) and `02:00 UTC` (EST) daily with `--enforce-window`.
+`.github/workflows/daily_shorts.yml` runs once daily at `23:20 UTC` (`7:20 PM EDT` in summer / `6:20 PM EST` in winter), giving YouTube 1.5–2.5 hours to process HD before scheduling `publishAt` for `9:00 PM America/New_York` (`01:00Z` EDT / `02:00Z` EST). Manual `workflow_dispatch` supports `review_only` (artifact only) and `private_test` (private upload test).
 Configure these in **GitHub Repository → Settings → Secrets and variables → Actions**:
 - **Secrets**: `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`, and optionally `OPENAI_API_KEY` / `GEMINI_API_KEY`.
 - **Variables**: keep `AUTO_PUBLISH_ENABLED=false` and `FIRST_VIDEO_APPROVED=false` until you inspect a downloaded artifact Short, then set both to `true` when ready for automated 9:00 PM ET scheduling.

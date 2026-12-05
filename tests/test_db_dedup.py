@@ -63,3 +63,24 @@ def test_taken_schedule_dates_and_audit_logs(tmp_path):
     assert db.get_taken_schedule_dates() == {"2026-12-05"}
     logs = db.list_logs()
     assert any(entry["action"] == "youtube_upload" and entry["status"] == "ok" for entry in logs)
+
+
+def test_private_test_clears_schedule_and_does_not_block_slot(tmp_path):
+    db = AutomationDB(tmp_path / "priv.db")
+    db.save_video(_sample_video(vid="priv-1", slug="priv-slug", s_hash="ps1", v_hash="pv1"))
+    db.mark_uploaded(
+        video_id="priv-1",
+        youtube_video_id="yt_priv",
+        youtube_url="https://www.youtube.com/shorts/yt_priv",
+        privacy_status="private",
+        scheduled_for_utc=None,
+        scheduled_for_ny=None,
+        scheduled_local_date=None,
+        clear_schedule=True,
+    )
+    row = db.get_video("priv-1")
+    assert row is not None
+    assert row["status"] == "uploaded"
+    assert row["scheduled_for_utc"] is None
+    assert row["scheduled_local_date"] is None
+    assert db.get_taken_schedule_dates() == set()

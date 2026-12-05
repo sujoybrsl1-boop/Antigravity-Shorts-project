@@ -203,6 +203,12 @@ def main(argv: list[str] | None = None) -> int:
     p_run = sub.add_parser("run", help="Research, script, voice, render, and prepare a Short")
     p_run.add_argument("--topic", default=None, help="Optional specific US history topic")
     p_run.add_argument("--daily", action="store_true", help="Run daily cycle (attempts upload only if unlocked)")
+    p_run.add_argument(
+        "--upload-mode",
+        choices=["none", "daily", "private_test"],
+        default=None,
+        help="Optional post-render upload mode (none | daily | private_test)",
+    )
     p_run.add_argument("--enforce-window", action="store_true", help="Skip if outside 9 PM America/New_York window")
     p_run.add_argument("--dry-run-upload", action="store_true", help="Simulate upload payload without calling YouTube")
 
@@ -218,8 +224,12 @@ def main(argv: list[str] | None = None) -> int:
     p_up.add_argument("--dry-run", action="store_true")
 
     sub.add_parser("status", help="Show safety gate, DST schedule slot, and recent videos")
+    p_ver = sub.add_parser("verify", help="Verify uploaded YouTube video privacy, processing, and schedule")
+    p_ver.add_argument("identifier", help="Local video_id or YouTube video ID")
+
     p_auth = sub.add_parser("auth", help="Run YouTube OAuth 2.0 consent setup")
     p_auth.add_argument("--browser", action="store_true", help="Open browser automatically")
+    p_auth.add_argument("--manual", action="store_true", help="Paste redirected callback URL/code (Android friendly)")
 
     p_dash = sub.add_parser("dashboard", help="Start local web review dashboard")
     p_dash.add_argument("--host", default=None)
@@ -230,12 +240,24 @@ def main(argv: list[str] | None = None) -> int:
     pipeline = ShortsPipeline(settings)
 
     if args.command == "run":
-        if args.daily:
+        mode = args.upload_mode or ("daily" if args.daily else "none")
+        if mode == "daily":
             res = pipeline.run_daily_cycle(
                 topic_query=args.topic,
                 enforce_ny_window=args.enforce_window,
                 dry_run_upload=args.dry_run_upload,
             )
+        elif mode == "private_test":
+            produced = pipeline.produce_short(topic_query=args.topic)
+            upload_res = pipeline.uploader.upload_video(
+                produced["video_id"], mode="private_test", dry_run=args.dry_run_upload
+            )
+            res = {
+                "skipped": False,
+                "video_id": produced["video_id"],
+                "upload": upload_res,
+                "produced": produced,
+            }
         else:
             res = pipeline.produce_short(topic_query=args.topic)
         print(json.dumps(res, indent=2, default=str))
@@ -297,8 +319,27 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, indent=2))
         return 0
 
+    if args.command == "verify":
+        video = pipeline.db.get_video(args.identifier)
+        try:
+            if video:
+                yt_id = video.get("youtube_video_id")
+                if not yt_id:
+                    print(f"Video '{args.identifier}' has not been uploaded to YouTube yet.", file=sys.stderr)
+                    return 2
+                report = pipeline.uploader.verify_video_status(yt_id, local_video_id=video["id"])
+            else:
+                report = pipeline.uploader.verify_video_status(args.identifier)
+        except Exception as exc:
+            print(f"VERIFY FAILED: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(report, indent=2))
+        return 0 if report.get("healthy", True) else 2
+
     if args.command == "auth":
-        token_path = pipeline.uploader.run_interactive_oauth(open_browser=args.browser)
+        token_path = pipeline.uploader.run_interactive_oauth(
+            open_browser=args.browser, manual=args.manual
+        )
         print(f"Saved OAuth credentials to {token_path}")
         return 0
 
